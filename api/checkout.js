@@ -91,7 +91,7 @@ module.exports = async function checkout(req, res) {
   }
   if (!user?.id || !user?.email) return res.status(401).json({ error: 'Please sign in again.' });
 
-  const { type, plan, customer, email, amount } = req.body || {};
+  const { type, plan, customer, email, amount, promoCode } = req.body || {};
   const origin = `https://${req.headers['x-forwarded-host'] || req.headers.host}`;
   const params = new URLSearchParams();
   const billingEmail=String(identity?.owner_email||user.email).toLowerCase();
@@ -128,6 +128,8 @@ module.exports = async function checkout(req, res) {
     const priceIds = testMode ? TEST_PRICE_IDS : LIVE_PRICE_IDS;
     const price = priceIds[plan];
     if (!price) return res.status(400).json({ error: 'Choose a valid HVACFlow plan.' });
+    const normalizedPromoCode=String(promoCode||'').trim().toUpperCase();
+    if(normalizedPromoCode && normalizedPromoCode!=='HVACFREE30') return res.status(400).json({error:'That promo code is not valid.'});
 
     // Trials are available only to customers with no prior Stripe subscription.
     // Never restart a trial or create a duplicate subscription for a paying customer.
@@ -152,10 +154,17 @@ module.exports = async function checkout(req, res) {
     }
 
     params.set('mode', 'subscription');
+    if(normalizedPromoCode==='HVACFREE30' && hasSubscriptionHistory){
+      return res.status(403).json({error:'HVACFREE30 is for new HVACFlow subscribers only. Previous subscriptions are not eligible.'});
+    }
     if(!hasSubscriptionHistory){
       params.set('subscription_data[trial_period_days]','30');
       params.set('subscription_data[trial_settings][end_behavior][missing_payment_method]','cancel');
-      params.set('payment_method_collection','always');
+      params.set('payment_method_collection',normalizedPromoCode==='HVACFREE30'?'if_required':'always');
+      if(normalizedPromoCode==='HVACFREE30'){
+        params.set('metadata[promo_code]','HVACFREE30');
+        params.set('subscription_data[metadata][promo_code]','HVACFREE30');
+      }
     }
     params.set('line_items[0][price]', price);
     params.set('line_items[0][quantity]', '1');
